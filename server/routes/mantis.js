@@ -3,8 +3,11 @@
 // ============================================================
 
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const ExcelJS = require('exceljs');
 const logger = require('../lib/logger');
+const { DATA_DIR } = require('../lib/storage');
 const {
     MANTIS_SOURCES, getSource, priorityCache, MantisClient, fetchPriority, performMantisExport,
     matchesProject, performProjectExport, readCache, writeCacheAtomic, fetchFullIssueDetails
@@ -614,6 +617,54 @@ router.get('/api/mantis/all', async (req, res) => {
     }
 });
 
+
+// --- Personal prioritization of tickets (levels 1-3, order, notes), one file per source ---
+const prioritizationFile = (source) => path.join(DATA_DIR, `mantis_${source}_priorisation.json`);
+const PRIO_LEVELS = ['1', '2', '3'];
+const isTicketId = (id) => /^\d{1,9}$/.test(id);
+
+const readPrioritization = (source) => {
+    try {
+        return JSON.parse(fs.readFileSync(prioritizationFile(source), 'utf-8'));
+    } catch {
+        return { niveaux: {}, ordre: [], notes: {}, updatedAt: null };
+    }
+};
+
+// Keeps only well-formed entries, so a bad payload can't corrupt the file
+const cleanPrioritization = (body) => {
+    const niveaux = {};
+    Object.entries(body?.niveaux || {}).forEach(([id, l]) => {
+        if (isTicketId(id) && PRIO_LEVELS.includes(String(l))) niveaux[id] = String(l);
+    });
+    const ordre = [...new Set((Array.isArray(body?.ordre) ? body.ordre : []).map(String))].filter(id => niveaux[id]);
+    const notes = {};
+    Object.entries(body?.notes || {}).forEach(([id, n]) => {
+        if (isTicketId(id) && typeof n === 'string' && n.trim()) notes[id] = n.slice(0, 2000);
+    });
+    return { niveaux, ordre, notes };
+};
+
+router.get('/api/mantis/prioritization', (req, res) => {
+    const source = getSource(req);
+    if (!source) return res.status(400).json({ error: 'Unknown source' });
+    res.json(readPrioritization(source));
+});
+
+router.put('/api/mantis/prioritization', (req, res) => {
+    const source = getSource(req);
+    if (!source) return res.status(400).json({ error: 'Unknown source' });
+    try {
+        const data = { ...cleanPrioritization(req.body), updatedAt: new Date().toISOString() };
+        const file = prioritizationFile(source);
+        fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 2));
+        fs.renameSync(file + '.tmp', file);
+        res.json(data);
+    } catch (e) {
+        logger.error(null, '/api/mantis/prioritization', 500, e.message);
+        res.status(500).json({ error: e.message });
+    }
+});
 
 router.get('/api/mantis/priority-p', async (req, res) => {
     const { id } = req.query;

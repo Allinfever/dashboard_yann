@@ -14,6 +14,7 @@ export const navConfig = [
       { id: 'all-mantis', label: 'All Mantis' },
       { id: 'sd-en-cours', label: 'SD en cours' },
       { id: 'sd-testable', label: 'SD Testable' },
+      { id: 'priorisation-sd', label: 'Priorisation SD' },
       { id: 'statistiques', label: 'Statistiques' }
     ]
   },

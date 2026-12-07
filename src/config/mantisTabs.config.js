@@ -112,6 +112,17 @@ export const mantisTabsConfig = [
         rulesText: 'Domaine (Toray) = RDD'
     },
     {
+        tabId: 'priorisation-sd',
+        label: 'Priorisation SD',
+        filterFn: (row) => {
+            // Domaine (Toray) = "SD", every ticket not closed nor validated
+            const domaine = (row['Domaine (Toray)'] || '').trim();
+            const status = (row['État'] || row['Etat'] || '').trim().toLowerCase();
+            return domaine === 'SD' && !['fermé', 'validé'].includes(status);
+        },
+        rulesText: 'Domaine (Toray) = SD | État ∉ { Fermé, Validé }'
+    },
+    {
         tabId: 'statistiques',
         label: 'Statistiques',
         filterFn: () => true,

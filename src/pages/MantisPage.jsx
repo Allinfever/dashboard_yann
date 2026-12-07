@@ -5,6 +5,7 @@ import CoproSummary from '../components/Mantis/CoproSummary';
 import MantisFilters from '../components/Mantis/MantisFilters';
 import DomainPie from '../components/Mantis/DomainPie';
 import MantisStats from '../components/Mantis/MantisStats';
+import SdPrioritization from '../components/Mantis/SdPrioritization';
 import { applyMantisFilters, useMantisFilters } from '../utils/mantisFilters';
 import { mantisTabsConfig } from '../config/mantisTabs.config';
 import styles from './MantisPage.module.css';
@@ -271,6 +272,10 @@ const MantisPage = ({ source = 'recette', title = 'Mantis' }) => {
 
             {currentTab === 'synthese-copro' ? (
                 <CoproSummary data={data} loading={loading} />
+            ) : currentTab === 'priorisation-sd' ? (
+                filteredData.length > 0 && (
+                    <SdPrioritization rows={filteredData} visibleRows={displayedData} baseUrl={mantisBaseUrl} source={source} title={title} />
+                )
             ) : currentTab === 'statistiques' ? (
                 data.length > 0 && <MantisStats data={displayedData} source={source} />
             ) : displayedData.length > 0 ? (
