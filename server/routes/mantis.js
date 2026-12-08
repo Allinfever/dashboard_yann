@@ -627,7 +627,7 @@ const readPrioritization = (source) => {
     try {
         return JSON.parse(fs.readFileSync(prioritizationFile(source), 'utf-8'));
     } catch {
-        return { niveaux: {}, ordre: [], notes: {}, updatedAt: null };
+        return { niveaux: {}, ordre: [], notes: {}, resumes: {}, updatedAt: null };
     }
 };
 
@@ -638,17 +638,134 @@ const cleanPrioritization = (body) => {
         if (isTicketId(id) && PRIO_LEVELS.includes(String(l))) niveaux[id] = String(l);
     });
     const ordre = [...new Set((Array.isArray(body?.ordre) ? body.ordre : []).map(String))].filter(id => niveaux[id]);
-    const notes = {};
-    Object.entries(body?.notes || {}).forEach(([id, n]) => {
-        if (isTicketId(id) && typeof n === 'string' && n.trim()) notes[id] = n.slice(0, 2000);
-    });
-    return { niveaux, ordre, notes };
+    const texts = (obj, max) => {
+        const out = {};
+        Object.entries(obj || {}).forEach(([id, n]) => {
+            if (isTicketId(id) && typeof n === 'string' && n.trim()) out[id] = n.slice(0, max);
+        });
+        return out;
+    };
+    return { niveaux, ordre, notes: texts(body?.notes, 2000), resumes: texts(body?.resumes, 600) };
 };
 
 router.get('/api/mantis/prioritization', (req, res) => {
     const source = getSource(req);
     if (!source) return res.status(400).json({ error: 'Unknown source' });
     res.json(readPrioritization(source));
+});
+
+// Description and notes of a few tickets, read live in Mantis (used to write the short summaries)
+router.get('/api/mantis/issue-details', async (req, res) => {
+    const ids = [...new Set(String(req.query.ids || '').split(',').map(x => x.trim().replace(/^0+/, '')).filter(isTicketId))].slice(0, 80);
+    if (!ids.length) return res.status(400).json({ error: 'ids is required' });
+    if (!process.env.MANTIS_BASE_URL || !process.env.MANTIS_USERNAME || !process.env.MANTIS_PASSWORD) {
+        return res.status(503).json({ error: 'Identifiants Mantis non configurés sur ce serveur' });
+    }
+    try {
+        const mantis = new MantisClient(`issue-details-${Date.now()}`);
+        await mantis.login();
+        const details = [];
+        for (const id of ids) {
+            const d = await fetchFullIssueDetails(mantis, id);
+            details.push(d || { id, error: 'Lecture impossible' });
+        }
+        res.json({ details });
+    } catch (e) {
+        logger.error(null, '/api/mantis/issue-details', 500, e.message);
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Formatted workbook of the ranking, as shown on screen (rows prepared by the page)
+const TIER_FILLS = { '1': 'FFDC2626', '2': 'FFD97706', '3': 'FF0D9488', '0': 'FF64748B' };
+router.post('/api/mantis/prioritization/export/xlsx', async (req, res) => {
+    try {
+        const { title = 'Priorisation SD', tiers = [] } = req.body || {};
+        const baseUrl = req.body?.baseUrl || 'https://mantis.stms.fr';
+        const wb = new ExcelJS.Workbook();
+        wb.creator = 'Dashboard YANN';
+        wb.created = new Date();
+        const ws = wb.addWorksheet('Priorisation SD', {
+            views: [{ state: 'frozen', ySplit: 5, showGridLines: false }],
+            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 }, printTitlesRow: '5:5' },
+            headerFooter: { oddFooter: '&L&8Priorisation SD – &D&R&8Page &P / &N' }
+        });
+        const columns = [
+            { header: 'Rang', key: 'rang', width: 7 },
+            { header: 'Ticket', key: 'id', width: 9 },
+            { header: 'Sujet', key: 'sujet', width: 44 },
+            { header: 'Résumé', key: 'resume', width: 58 },
+            { header: 'État', key: 'etat', width: 12 },
+            { header: 'Prio Mantis', key: 'p', width: 11 },
+            { header: 'Catégorie', key: 'categorie', width: 16 },
+            { header: 'Affecté à', key: 'affecte', width: 18 },
+            { header: 'Soumis le', key: 'soumis', width: 11 },
+            { header: 'Commentaire', key: 'note', width: 44 }
+        ];
+        ws.columns = columns.map(({ key, width }) => ({ key, width }));
+        const last = String.fromCharCode(64 + columns.length);
+        const thin = { style: 'thin', color: { argb: 'FFD9DEE5' } };
+        const border = { top: thin, left: thin, bottom: thin, right: thin };
+
+        ws.mergeCells(`A1:${last}1`);
+        Object.assign(ws.getCell('A1'), { value: title });
+        ws.getCell('A1').font = { name: 'Calibri', size: 18, bold: true, color: { argb: 'FF0F172A' } };
+        ws.getRow(1).height = 30;
+        ws.mergeCells(`A2:${last}2`);
+        const total = tiers.reduce((n, t) => n + (t.rows?.length || 0), 0);
+        ws.getCell('A2').value = `Tickets SD ouverts : ${total}  ·  Édité le ${new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}`;
+        ws.getCell('A2').font = { size: 10, color: { argb: 'FF64748B' } };
+        ws.mergeCells(`A3:${last}3`);
+        ws.getCell('A3').value = tiers.map(t => `${t.label} : ${t.rows?.length || 0}`).join('     ');
+        ws.getCell('A3').font = { size: 10, bold: true, color: { argb: 'FF334155' } };
+
+        const head = ws.getRow(5);
+        columns.forEach((c, i) => {
+            const cell = head.getCell(i + 1);
+            cell.value = c.header;
+            cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+            cell.border = border;
+        });
+        head.height = 22;
+
+        tiers.forEach(tier => {
+            if (!tier.rows?.length) return;
+            const band = ws.addRow([`${tier.label}  (${tier.rows.length})`]);
+            ws.mergeCells(`A${band.number}:${last}${band.number}`);
+            band.getCell(1).font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+            band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TIER_FILLS[tier.level] || TIER_FILLS['0'] } };
+            band.getCell(1).alignment = { vertical: 'middle', indent: 1 };
+            band.height = 20;
+            tier.rows.forEach((r, i) => {
+                const row = ws.addRow({
+                    rang: tier.level === '0' ? '–' : i + 1, id: Number(r.id), sujet: r.sujet, resume: r.resume || '', etat: r.etat,
+                    p: [r.p, r.urgente ? 'urgente' : ''].filter(Boolean).join(' · '), categorie: r.categorie, affecte: r.affecte,
+                    soumis: r.soumis, note: r.note || ''
+                });
+                row.eachCell({ includeEmpty: true }, (cell, col) => {
+                    cell.border = border;
+                    cell.font = { size: 10, color: { argb: 'FF0F172A' } };
+                    cell.alignment = { vertical: 'top', wrapText: true, horizontal: [1, 2, 5, 6, 9].includes(col) ? 'center' : 'left' };
+                    if (i % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+                });
+                row.getCell('resume').font = { size: 10, italic: true, color: { argb: 'FF334155' } };
+                if (baseUrl) {
+                    row.getCell('id').value = { text: `#${r.id}`, hyperlink: `${baseUrl}/view.php?id=${r.id}` };
+                    row.getCell('id').font = { size: 10, color: { argb: 'FF0563C1' }, underline: true };
+                }
+            });
+        });
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', 'attachment; filename=priorisation_sd.xlsx');
+        await wb.xlsx.write(res);
+        res.end();
+    } catch (e) {
+        logger.error(null, '/api/mantis/prioritization/export/xlsx', 500, e.message);
+        if (!res.headersSent) res.status(500).json({ error: e.message });
+    }
 });
 
 router.put('/api/mantis/prioritization', (req, res) => {

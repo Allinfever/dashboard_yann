@@ -60,6 +60,11 @@
     cursor: pointer;
 }
 
+.copyBtn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .copyBtn:hover {
     background: rgba(var(--fg-rgb), 0.07);
 }
@@ -270,6 +275,26 @@
 .levels button:disabled {
     opacity: 0.35;
     cursor: default;
+}
+
+.resume {
+    margin: 0;
+    font-size: 0.82rem;
+    font-style: italic;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.resumeInput {
+    min-height: 52px;
+    padding: 0.45rem 0.6rem;
+    font: inherit;
+    font-size: 0.82rem;
+    color: var(--input-fg);
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 8px;
+    resize: vertical;
 }
 
 .note {
