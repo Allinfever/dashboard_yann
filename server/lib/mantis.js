@@ -314,13 +314,20 @@ async function fetchFullIssueDetails(mantis, issueId) {
 
         // Extracting Description, Steps, Additional Info
         // Mantis uses <tr><td class="category">Label</td><td>Value</td></tr>
-        $('td.category').each((i, el) => {
+        $('td.category, th').each((i, el) => {
             const label = $(el).text().trim().toLowerCase();
-            const value = $(el).next().text().trim();
-            if (label.includes('description')) details.description = value;
+            const value = $(el).next('td').text().trim();
+            if (!value) return;
+            if (label.includes('description') && !details.description) details.description = value;
             else if (label.includes('reproduire') || label.includes('steps to reproduce')) details.steps_to_reproduce = value;
             else if (label.includes('informations supplémentaires') || label.includes('additional information')) details.additional_info = value;
         });
+
+        // Mantis 2.x layout: <th class="bug-description">…</th><td class="bug-description">…</td>
+        const cellText = (cls) => $(`td.${cls}`).first().text().trim();
+        details.description = details.description || cellText('bug-description');
+        details.steps_to_reproduce = details.steps_to_reproduce || cellText('bug-steps-to-reproduce');
+        details.additional_info = details.additional_info || cellText('bug-additional-information');
 
         // Extracting Attachments
         // Usually in a table with ID "attachments" or similar
@@ -349,6 +356,17 @@ async function fetchFullIssueDetails(mantis, issueId) {
                 details.notes.push({ author, date, text });
             }
         });
+
+        // Mantis 2.x notes: <tr class="bugnote"><td class="category">author, date</td><td class="bugnote-note">text</td></tr>
+        if (details.notes.length === 0) {
+            $('tr.bugnote').each((i, el) => {
+                const meta = $(el).find('td.category');
+                const author = meta.find('.bugnote-author, a[href*="view_user_page"]').first().text().trim();
+                const date = meta.find('.small, .bugnote-date').first().text().trim().replace(/\s+/g, ' ');
+                const text = $(el).find('td.bugnote-note').text().trim();
+                if (text) details.notes.push({ author, date, text });
+            });
+        }
 
         // Fallback for older Mantis versions or different themes
         if (details.notes.length === 0) {
